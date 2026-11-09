@@ -1,0 +1,22 @@
+[project]
+name = "crazyflie-demo"
+version = "0.1.0"
+description = "Push the Crazyflie around with your hands while it maps the room with the Multiranger."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "cflib @ git+https://github.com/bitcraze/crazyflie-lib-python.git@0.1.34",
+    "numpy>=2.2",
+    "rich>=13",
+    "rerun-sdk>=0.24,<0.25",
+]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
