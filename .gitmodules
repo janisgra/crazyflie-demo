@@ -1,0 +1,6 @@
+[submodule "reference/crazyflie-demos"]
+	path = reference/crazyflie-demos
+	url = https://github.com/bitcraze/crazyflie-demos.git
+[submodule "reference/crazyflie-lib-python"]
+	path = reference/crazyflie-lib-python
+	url = https://github.com/bitcraze/crazyflie-lib-python.git
