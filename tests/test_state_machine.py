@@ -24,8 +24,8 @@ class FakeDrone:
     def arm(self, on):
         self.calls.append(('arm', on))
 
-    def hover(self, vx, vy, z):
-        self.calls.append(('hover', vx, vy, z))
+    def hover(self, vx, vy, z, yaw_rate=0.0):
+        self.calls.append(('hover', vx, vy, z, yaw_rate))
 
     def stop_motors(self):
         self.calls.append(('stop',))
@@ -59,12 +59,17 @@ def last_hover(demo):
     return [c for c in demo.drone.calls if c[0] == 'hover'][-1]
 
 
-def fly_up(demo):
-    demo._on_key('\r', demo.drone.snapshot())
+def press(demo, *keys):
+    for key in keys:
+        demo._on_key(key, demo.drone.snapshot())
+
+
+def fly_up(demo, height=config.HEIGHT):
+    press(demo, '\r')
     assert demo.phase == 'ARMING' and ('arm', True) in demo.drone.calls
     run(demo, config.ARM_TIME + config.SETTLE_TIME + DT)
     assert demo.phase == 'TAKING OFF'
-    run(demo, config.HEIGHT / config.TAKEOFF_SPEED + DT)
+    run(demo, height / config.TAKEOFF_SPEED + DT)
     assert demo.phase == 'FLYING'
 
 
@@ -130,3 +135,75 @@ def test_shutdown_lands_when_flying():
     demo._shutdown()
     assert demo.phase == 'LANDED'
     assert demo.drone.calls[-1] == ('arm', False)
+
+
+def test_wasd_moves_in_body_frame_for_a_short_pulse():
+    demo = make_demo()
+    press(demo, 'w')                                # ignored on the ground
+    fly_up(demo)
+    assert last_hover(demo)[1:3] == (0.0, 0.0)
+
+    press(demo, 'w')
+    run(demo, DT)
+    assert last_hover(demo)[1:3] == (config.NAV_SPEED, 0.0)
+    press(demo, 'd')                                # replaces the previous key
+    run(demo, DT)
+    assert last_hover(demo)[1:3] == (0.0, -config.NAV_SPEED)
+    run(demo, config.NAV_PULSE)
+    assert last_hover(demo)[1:3] == (0.0, 0.0)      # pulse over
+
+
+def test_wasd_never_drives_into_an_obstacle():
+    demo = make_demo()
+    fly_up(demo)
+    demo.drone.state.left = 0.3
+    press(demo, 'a')
+    run(demo, DT)
+    assert last_hover(demo)[2] < 0                  # only the push away, no keyboard motion
+
+
+def test_turn_keys_step_45_degrees_and_cap_held_key():
+    demo = make_demo()
+    fly_up(demo)
+    press(demo, 'q')
+    run(demo, DT)
+    assert last_hover(demo)[4] > 0                  # turning left
+    demo.drone.state.yaw = config.TURN_STEP
+    run(demo, DT)
+    assert last_hover(demo)[4] == 0                 # arrived
+
+    press(demo, 'e', 'e', 'e', 'e')                 # held key: at most two steps queued
+    assert demo._yaw_target == config.TURN_STEP - 2 * config.TURN_STEP
+    run(demo, DT)
+    assert last_hover(demo)[4] == -config.YAW_RATE_MAX
+
+
+def test_number_keys_set_height_and_zero_lands():
+    demo = make_demo()
+    press(demo, '3')                                # while landed: take-off height
+    assert demo.drone.state.z_target == 0.6
+    fly_up(demo, height=0.6)
+    assert last_hover(demo)[3] == 0.6
+
+    press(demo, '1')
+    run(demo, 0.4 / config.LAND_SPEED + DT)
+    assert last_hover(demo)[3] == 0.2
+
+    demo.drone.state.up = 0.3                       # something above: no climbing
+    press(demo, '9')
+    run(demo, 1.0)
+    assert last_hover(demo)[3] == 0.2
+    demo.drone.state.up = None
+    run(demo, 1.6 / config.TAKEOFF_SPEED + DT)
+    assert last_hover(demo)[3] == 1.8
+
+    press(demo, '0')
+    assert demo.phase == 'LANDING'
+
+
+def test_escape_quits_and_q_no_longer_does():
+    demo = make_demo()
+    press(demo, 'q')
+    assert not demo._quit
+    press(demo, '\x1b')
+    assert demo._quit
