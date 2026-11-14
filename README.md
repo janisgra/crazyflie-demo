@@ -1,6 +1,6 @@
 # crazyflie-demo
 
-A quick showcase demo for the Crazyflie. The drone hovers, and it can be pushed around manually: it always keeps a minimum distance (0.4 m) to everything around it. To land it, hold a hand on top of it. To take off again, press Enter.
+A quick showcase demo for the Crazyflie. The drone hovers, and it can be pushed around manually: it always keeps a minimum distance (0.4 m) to everything around it. It can also be flown with the keyboard. To land it, hold a hand on top of it. To take off again, press Enter.
 
 There are two scripts:
 
@@ -54,9 +54,14 @@ uv run push_cli.py radio://0/80/2M/E7E7E7E7E7   # other URI (or set CFLIB_URI)
 | `Enter` / `Space` | Take off (refused if the battery is low, a deck is missing or the drone is upside down) |
 | Hand near a side | The drone moves away from it |
 | Hand on top, held for 0.5 s | Land |
-| `L` | Land |
-| `Q` | Land (if flying) and quit |
+| `W` / `A` / `S` / `D` | Move forward / left / back / right (relative to the drone). A tap moves about 20 cm; hold the key to keep moving |
+| `Q` / `E` | Turn 45° left / right |
+| `1` … `9` | Fly at 0.2 … 1.8 m (`2` = 0.4 m, the start height). While landed, this sets the take-off height |
+| `0` / `L` | Land |
+| `Esc` | Land (if flying) and quit |
 | `Ctrl-C` | Land and quit; press it **again to cut the motors** immediately |
+
+Keys are read from the terminal, so with `push_gui.py` the terminal window needs focus, not the Rerun window. Keyboard motion stops at the same 0.4 m minimum distance as pushing, and the drone won't climb while something is less than 0.4 m above it.
 
 The drone also lands by itself when the battery runs low. If the radio link is lost, the firmware stops the drone.
 
