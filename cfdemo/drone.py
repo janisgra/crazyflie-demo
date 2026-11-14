@@ -65,6 +65,7 @@ class DroneState:
     # set by the demo
     phase: str = 'CONNECTING'
     message: str = ''
+    z_target: float = NAN           # m, hover height selected with the number keys
     decks_ok: bool = False
     protocol: int = -1              # CRTP protocol version of the firmware
     on_ground: bool = True          # too low for the flow deck: x/y are held
@@ -174,9 +175,11 @@ class Drone:
     def arm(self, on: bool) -> None:
         self.cf.supervisor.send_arming_request(on)
 
-    def hover(self, vx: float, vy: float, z: float) -> None:
-        """Body-frame velocity (m/s) at absolute height z (m)."""
-        self.cf.commander.send_hover_setpoint(vx, vy, 0.0, z)
+    def hover(self, vx: float, vy: float, z: float, yaw_rate: float = 0.0) -> None:
+        """Body-frame velocity (m/s) at absolute height z (m), yaw rate in deg/s
+        (+ = left/counter-clockwise, like stabilizer.yaw; cflib fixes the sign
+        for old firmware)."""
+        self.cf.commander.send_hover_setpoint(vx, vy, yaw_rate, z)
 
     def stop_motors(self) -> None:
         self.cf.commander.send_stop_setpoint()

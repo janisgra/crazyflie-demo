@@ -10,7 +10,9 @@ from rich.text import Text
 from . import config
 from .drone import DroneState
 
-KEYS_HELP = '[Enter]/[Space] take off   [L] land   [Q] quit   [Ctrl-C] land & quit (twice: motors off)'
+KEYS_HELP = ('[Enter]/[Space] take off   [0]/[L] land   [Esc] quit   '
+             '[Ctrl-C] land & quit (twice: motors off)\n'
+             '[W/A/S/D] move   [Q/E] turn 45°   [1]-[9] height 0.2-1.8 m')
 
 PHASE_STYLE = {
     'FLYING': 'bold green', 'LANDED': 'bold cyan', 'CONNECTED': 'cyan',
@@ -43,6 +45,7 @@ def status_rows(s: DroneState) -> list[tuple[str, str, str]]:
         ('Latency (p95)', _fmt(s.latency_ms, '5.1f', ' ms'), ''),
         ('Position', f'x {s.x:+5.2f}  y {s.y:+5.2f}  z {s.z:4.2f} m'
                      + ('  (on ground: x/y held)' if s.on_ground else ''), ''),
+        ('Target height', _fmt(s.z_target, '4.2f', ' m'), ''),
         ('Attitude', f'roll {s.roll:+5.1f}  pitch {s.pitch:+5.1f}  yaw {s.yaw:+6.1f} °', ''),
         ('Pos. std', _fmt(s.pos_std * 100, '4.1f', ' cm') if s.pos_std else '—', ''),
     ]

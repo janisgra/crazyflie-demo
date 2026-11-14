@@ -9,7 +9,7 @@ CACHE_DIR = Path(__file__).resolve().parent.parent / 'cache'  # cflib TOC cache
 
 # --- Flight -----------------------------------------------------------------
 LOOP_HZ = 10                # control / setpoint rate (firmware watchdog: 500 ms)
-HEIGHT = 0.4                # m, hover height
+HEIGHT = 0.4                # m, initial hover height (number keys change it)
 TAKEOFF_SPEED = 0.3         # m/s
 LAND_SPEED = 0.25           # m/s
 LAND_CUTOFF = 0.05          # m, motors stop below this commanded height
@@ -24,6 +24,15 @@ PUSH_GAIN = 2.5             # (m/s)/m, velocity per metre of intrusion
 VMAX = 0.5                  # m/s, per axis
 HAND_DISTANCE = 0.2         # m, up-sensor closer than this = hand on top
 HAND_HOLD_TIME = 0.5        # s, hold the hand that long to land
+
+# --- Keyboard navigation --------------------------------------------------------
+NAV_SPEED = 0.3             # m/s, W/A/S/D
+NAV_PULSE = 0.6             # s of motion per key press (a tap moves ~20 cm);
+                            # key auto-repeat keeps it going while held
+TURN_STEP = 45.0            # deg per Q/E press
+YAW_GAIN = 2.0              # (deg/s)/deg, heading controller
+YAW_RATE_MAX = 90.0         # deg/s
+HEIGHT_STEP = 0.2           # m per number key: 1 = 0.2 m ... 9 = 1.8 m
 
 # --- Battery ----------------------------------------------------------------
 VBAT_MIN_TAKEOFF = 3.6      # V, refuse take-off below (unloaded)

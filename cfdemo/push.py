@@ -23,14 +23,31 @@ logger = logging.getLogger(__name__)
 
 IN_AIR = ('TAKING OFF', 'FLYING', 'LANDING')
 
+# Keyboard navigation, body frame (x forward, y left; yaw + = left)
+NAV_KEYS = {'w': (1, 0), 's': (-1, 0), 'a': (0, 1), 'd': (0, -1)}
+TURN_KEYS = {'q': 1, 'e': -1}
+HEIGHT_KEYS = tuple('123456789')
+
 # Called with a fresh state at LOOP_HZ in a background thread. May return a
 # dict of extra status rows (e.g. map statistics).
 Observer = Callable[[DroneState], dict | None]
 
 
+def _clamp(value: float, limit: float) -> float:
+    return max(-limit, min(limit, value))
+
+
+def _wrap180(deg: float) -> float:
+    return (deg + 180.0) % 360.0 - 180.0
+
+
+def _near(distance: float | None) -> bool:
+    return distance is not None and distance < config.MIN_DISTANCE
+
+
 def _away(distance: float | None) -> float:
     """Speed away from an obstacle, proportional to how far it intrudes."""
-    if distance is None or distance >= config.MIN_DISTANCE:
+    if not _near(distance):
         return 0.0
     return min(config.PUSH_GAIN * (config.MIN_DISTANCE - distance), config.VMAX)
 
@@ -39,6 +56,21 @@ def repulsion(front: float | None, back: float | None,
               left: float | None, right: float | None) -> tuple[float, float]:
     """Body-frame velocity (vx forward, vy left) away from close obstacles."""
     return _away(back) - _away(front), _away(right) - _away(left)
+
+
+def steer(vx: float, vy: float, front: float | None, back: float | None,
+          left: float | None, right: float | None) -> tuple[float, float]:
+    """Keyboard velocity without the parts heading into something already too close."""
+    if _near(front if vx > 0 else back):
+        vx = 0.0
+    if _near(left if vy > 0 else right):
+        vy = 0.0
+    return vx, vy
+
+
+def yaw_rate(target: float, yaw: float) -> float:
+    """Yaw rate (deg/s, + = left) towards the target heading, the short way round."""
+    return _clamp(config.YAW_GAIN * _wrap180(target - yaw), config.YAW_RATE_MAX)
 
 
 class HoldDetector:
@@ -72,6 +104,10 @@ class PushDemo:
         self.phase = 'CONNECTING'
         self._phase_t = 0.0
         self._z_cmd = 0.0
+        self._z_target = config.HEIGHT      # number keys; kept across landings
+        self._yaw_target = 0.0              # deg, Q/E
+        self._nav = (0.0, 0.0)              # W/A/S/D velocity, active until _nav_until
+        self._nav_until = 0.0
         self._quit = False
         self._hand = HoldDetector(config.HAND_HOLD_TIME)
         self._observer_stop = threading.Event()
@@ -90,6 +126,7 @@ class PushDemo:
                 drone.prepare()
             self._set_phase('LANDED', 'ready - press Enter to take off' if self.fly
                             else '--no-fly: motors disabled, telemetry only')
+            self._set_height(self._z_target)
             self._start_observer()
             try:
                 with KeyReader() as keys, Live(StatusView(drone.snapshot, self.title),
@@ -130,8 +167,7 @@ class PushDemo:
             if not s.connected:
                 self.console.print(f'[bold red]{s.message}[/]')
                 return
-            key = keys.get()
-            if key:
+            for key in keys.read():
                 self._on_key(key.lower(), s)
             now = self._now()
             self._track_ground(s, now)
@@ -161,14 +197,29 @@ class PushDemo:
     def _on_key(self, key: str, s: DroneState) -> None:
         if key in ('\r', '\n', ' ', 't'):
             self._request_takeoff(s)
-        elif key == 'l':
+        elif key in ('l', '0'):
             if self.phase in ('TAKING OFF', 'FLYING'):
                 self._begin_landing('landing (key)')
             elif self.phase == 'ARMING':
                 self.drone.arm(False)
                 self._set_phase('LANDED', 'take-off cancelled')
-        elif key == 'q':
+        elif key == '\x1b':                 # Esc
             self._quit = True
+        elif key in HEIGHT_KEYS:            # any phase: while landed it sets the take-off height
+            self._set_height(round(int(key) * config.HEIGHT_STEP, 2))
+        elif key in NAV_KEYS and self.phase == 'FLYING':
+            fx, fy = NAV_KEYS[key]
+            self._nav = (fx * config.NAV_SPEED, fy * config.NAV_SPEED)
+            self._nav_until = self._now() + config.NAV_PULSE
+        elif key in TURN_KEYS and self.phase == 'FLYING':
+            # adds TURN_STEP, but never more than two steps outstanding: holding
+            # the key (auto-repeat) keeps turning and stops soon after release
+            pending = _wrap180(self._yaw_target - s.yaw) + TURN_KEYS[key] * config.TURN_STEP
+            self._yaw_target = s.yaw + _clamp(pending, 2 * config.TURN_STEP)
+
+    def _set_height(self, z: float) -> None:
+        self._z_target = z
+        self.drone.update(z_target=z)
 
     def _request_takeoff(self, s: DroneState) -> None:
         if self.phase != 'LANDED':
@@ -204,28 +255,43 @@ class PushDemo:
                 self._set_phase('TAKING OFF', 'taking off ...')
 
         elif self.phase == 'TAKING OFF':
-            self._z_cmd = min(config.HEIGHT, self._z_cmd + config.TAKEOFF_SPEED * dt)
+            self._ramp_z(self._z_target, dt)
             self.drone.hover(0.0, 0.0, self._z_cmd)
-            if self._z_cmd >= config.HEIGHT:
+            if self._z_cmd >= self._z_target:
                 self._hand.reset()
+                self._nav_until = 0.0
+                self._yaw_target = s.yaw
                 self._set_phase('FLYING', 'push me around - hold a hand on top to land')
             self._check_battery(s)
 
         elif self.phase == 'FLYING':
-            vx, vy = repulsion(s.front, s.back, s.left, s.right)
-            self.drone.hover(vx, vy, config.HEIGHT)
+            # height: towards the target, but never climb towards something above
+            self._ramp_z(min(self._z_target, self._z_cmd) if _near(s.up) else self._z_target, dt)
+            # horizontal: push repulsion plus keyboard motion
+            rx, ry = repulsion(s.front, s.back, s.left, s.right)
+            nav = self._nav if now < self._nav_until else (0.0, 0.0)
+            kx, ky = steer(*nav, s.front, s.back, s.left, s.right)
+            self.drone.hover(_clamp(rx + kx, config.VMAX), _clamp(ry + ky, config.VMAX),
+                             self._z_cmd, yaw_rate(self._yaw_target, s.yaw))
             hand_on_top = s.up is not None and s.up < config.HAND_DISTANCE
             if self._hand.update(hand_on_top, now):
                 self._begin_landing('hand on top - landing')
             self._check_battery(s)
 
         elif self.phase == 'LANDING':
-            self._z_cmd = max(0.0, self._z_cmd - config.LAND_SPEED * dt)
+            self._ramp_z(0.0, dt)
             self.drone.hover(0.0, 0.0, self._z_cmd)
             if self._z_cmd <= config.LAND_CUTOFF:
                 self.drone.stop_motors()
                 self.drone.arm(False)
                 self._set_phase('LANDED', 'landed - press Enter to take off again')
+
+    def _ramp_z(self, target: float, dt: float) -> None:
+        """Move the height setpoint towards target at take-off / landing speed."""
+        if target > self._z_cmd:
+            self._z_cmd = min(target, self._z_cmd + config.TAKEOFF_SPEED * dt)
+        else:
+            self._z_cmd = max(target, self._z_cmd - config.LAND_SPEED * dt)
 
     def _check_battery(self, s: DroneState) -> None:
         if s.pm_state == config.PM_STATE_LOW_POWER or s.vbat < config.VBAT_MIN_FLIGHT:
